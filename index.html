@@ -368,7 +368,15 @@ const OPENAI_URL   = 'https://api.openai.com/v1/responses';
 const OPENAI_MODEL = 'gpt-4o-mini';           // swap to gpt-4o for production
 
 // ── Session state (same variables as sidepanel.js) ──
-let apiKey     = (typeof HOMEIN_CONFIG !== 'undefined' && HOMEIN_CONFIG.openaiApiKey) ? HOMEIN_CONFIG.openaiApiKey : (localStorage.getItem('homein_api_key') || '');
+// Load key from config.js first, fall back to localStorage
+// let apiKey = (typeof HOMEIN_CONFIG !== 'undefined' && HOMEIN_CONFIG.openaiApiKey)
+//   ? HOMEIN_CONFIG.openaiApiKey
+//   : (localStorage.getItem('homein_api_key') || '');
+// // If loaded from config.js, also cache to localStorage so file:// fallback works
+// if (typeof HOMEIN_CONFIG !== 'undefined' && HOMEIN_CONFIG.openaiApiKey) {
+//   localStorage.setItem('homein_api_key', HOMEIN_CONFIG.openaiApiKey);
+// }
+let apiKey = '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';
 let prevRespId = sessionStorage.getItem('homein_resp_id') || null;  // chaining key
 let isStreaming = false;
 let abortCtrl  = null;
@@ -816,12 +824,7 @@ function closeDialog() {
   document.getElementById('session-dialog').style.display = 'none';
 }
 
-// Close dialog on backdrop click
-document.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('session-dialog').addEventListener('click', function(e) {
-    if (e.target === this) closeDialog();
-  });
-});
+// Close dialog on backdrop click — wired in main DOMContentLoaded below
 
 // ══════════════════════════════════════════════════
 //  RESET
@@ -852,6 +855,9 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!apiKey) document.getElementById('api-banner').style.display = 'flex';
 
   document.getElementById('api-key-save').addEventListener('click', saveApiKey);
+  document.getElementById('session-dialog').addEventListener('click', function(e) {
+    if (e.target === this) closeDialog();
+  });
   document.getElementById('main-input').addEventListener('keydown', e => { if (e.key==='Enter') startChat(); });
   document.getElementById('chat-input').addEventListener('keydown', e => { if (e.key==='Enter') sendMsg(); });
   document.getElementById('chat-input').addEventListener('input', () => {
