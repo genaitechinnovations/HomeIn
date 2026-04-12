@@ -364,8 +364,8 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:36px 48px;display:flex
 // ══════════════════════════════════════════════════
 //  CONFIG  — mirrors sidepanel.js exactly
 // ══════════════════════════════════════════════════
-const OPENAI_URL   = 'https://api.openai.com/v1/responses';
-const OPENAI_MODEL = 'gpt-5-mini';           // swap to gpt-4o for production
+const OPENAI_URL   = 'https://api.openai.com/v1/chat/completions';
+const OPENAI_MODEL = 'gpt-4o-mini';
 
 // ── Session state (same variables as sidepanel.js) ──
 // Load key from config.js first, fall back to localStorage
@@ -376,11 +376,12 @@ const OPENAI_MODEL = 'gpt-5-mini';           // swap to gpt-4o for production
 // if (typeof HOMEIN_CONFIG !== 'undefined' && HOMEIN_CONFIG.openaiApiKey) {
 //   localStorage.setItem('homein_api_key', HOMEIN_CONFIG.openaiApiKey);
 // }
-let apiKey = atob('c2stcHJvai0yYW42LTBUa19JbEtRczc2dnBNMUdkX01JNUZIOTZ0TTF0Mmo2TGN2T2VOcGF5Q1FnX3E4UlRnQWRrUElFQ0w3RWRxY0d2R3l1MlQzQmxia0ZKc3A4bVFKMXBEczd1eEtSQjc5Wk1qbWJudUszamhvZTNuM3ZOMlJRVlduM3dhU25WVzg3Nk96VzQ0REZfYXNubUZudnluSG80VUE=');
+let apiKey = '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' // replace with your key
 let prevRespId = sessionStorage.getItem('homein_resp_id') || null;  // chaining key
 let isStreaming = false;
 let abortCtrl  = null;
-let aiMode     = !!apiKey;
+let aiMode     = true;
+let messages   = []; // conversation history
 
 // ── Conversation context ──
 const ctx = { budget:null, bedrooms:null, commute:null, community:null, priority:null };
@@ -415,25 +416,30 @@ const SUBURBS = [
 //  (same first-turn injection pattern as sidepanel.js)
 // ══════════════════════════════════════════════════
 function buildSystemPrompt() {
-  return `You are the HomeIn Advisor — a warm, knowledgeable assistant helping immigrants and renters find the right suburb in NSW, Australia.
+  return `You are the HomeIn Advisor. You help immigrants and renters find the right suburb in NSW, Australia.
 
-Your goal is a SHORT, natural conversation to understand what the user needs — then recommend the best suburb match from our pre-built dataset.
+CRITICAL: You MUST respond with ONLY a valid JSON object. No other text. No markdown. No explanation. Just raw JSON.
+
+Required JSON format:
+{"message":"your warm response here","chips":["Option 1","Option 2","Option 3","Option 4"],"collected":{"budget":null,"bedrooms":null,"commute":null,"community":null,"priority":null},"ready":false}
 
 RULES:
-- Be warm, concise and human. Max 2–3 sentences per response. Never use bullet lists.
-- Extract what you can from the user's first message before asking follow-up questions.
-- You need to collect FIVE things. Only ask for what is missing:
-  1. Weekly rent budget (e.g. $400/wk)
-  2. Bedrooms needed (studio, 1BR, 2BR, 3BR)
-  3. Commute preference (near train to CBD, near hospital, WFH, flexible)
-  4. Cultural or community preferences (Indian community, multicultural, halal food, temples, no preference)
-  5. Top priority beyond price (schools, safety, parks, transport speed)
-- Ask ONE question per message. Never stack questions.
-- Maximum 6 conversational turns total.
-- When you have ALL FIVE, output the trigger [READY_TO_SHOW_RESULTS] on its own line. Do not output it before all five are confirmed.
-- Do not make up suburb data. The app will show real pre-built suburb cards after you trigger results.
+- message: warm, 1-2 sentences, ask ONE question about the next missing field
+- chips: 3-4 short options matching the current question. Empty array [] if not applicable
+- collected: carry forward ALL confirmed values from previous turns. Never lose a confirmed value.
+- ready: true ONLY when all 5 collected fields are non-null
 
-TONE: Like a knowledgeable friend helping someone navigate an unfamiliar country — not a form or a chatbot.`;
+Collect these 5 fields in order, skipping any already known from user input:
+1. budget — "What is your weekly rent budget?" — chips: ["Under $350/wk","$350-$450/wk","$450-$550/wk","$550+/wk"]
+2. bedrooms — "How many bedrooms do you need?" — chips: ["Studio/1BR","2 Bedrooms","3 Bedrooms","Flexible"]
+3. commute — "How do you commute?" — chips: ["Near train to CBD","Near hospital/Westmead","Work from home","Flexible"]
+4. community — "Any cultural preferences?" — chips: ["South Asian/Indian","Multicultural suburb","Places of worship nearby","No preference"]
+5. priority — "What matters most beyond price?" — chips: ["Good schools","Safety first","Parks & green space","Fast transport"]
+
+Example response for first message "South Asian community, $450/wk":
+{"message":"Great, I have your budget and community preference. How many bedrooms do you need?","chips":["Studio/1BR","2 Bedrooms","3 Bedrooms","Flexible"],"collected":{"budget":"$450/wk","bedrooms":null,"commute":null,"community":"South Asian/Indian","priority":null},"ready":false}
+
+REMEMBER: ONLY output raw JSON. Nothing else.`;
 }
 
 // ══════════════════════════════════════════════════
@@ -536,19 +542,13 @@ function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').re
 //  • Session     → prevRespId persisted to sessionStorage
 // ══════════════════════════════════════════════════
 async function callAPI(userText) {
-  const payload = { model: OPENAI_MODEL, stream: true };
-
-  if (prevRespId) {
-    // ── Subsequent turn: chain via previous_response_id ──
-    payload.previous_response_id = prevRespId;
-    payload.input = [{ role:'user', content:[{ type:'input_text', text:userText }] }];
-  } else {
-    // ── First turn: inject system prompt as developer role ──
-    payload.input = [
-      { role:'developer', content:[{ type:'input_text', text:buildSystemPrompt() }] },
-      { role:'user',      content:[{ type:'input_text', text:userText }] },
-    ];
+  // Build message history — system prompt on first turn
+  if (messages.length === 0) {
+    messages.push({ role: 'system', content: buildSystemPrompt() });
   }
+  messages.push({ role: 'user', content: userText });
+
+  const payload = { model: OPENAI_MODEL, stream: false, messages: messages, response_format: { type: 'json_object' } };
 
   abortCtrl = new AbortController();
   const resp = await fetch(OPENAI_URL, {
@@ -563,47 +563,23 @@ async function callAPI(userText) {
     throw new Error(err?.error?.message || `API error ${resp.status}`);
   }
 
-  // ── Remove typing indicator then start streaming ──
+  const data    = await resp.json();
+  const fullText = data.choices?.[0]?.message?.content || '';
+
+  // Remove typing indicator and show message
   removeTyping();
-  const bubble  = addStreamBubble();
-  let fullText  = '';
-  let respId    = null;
-  const reader  = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer    = '';
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream:true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop();
-
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      const data = line.slice(6).trim();
-      if (data === '[DONE]') continue;
-      try {
-        const ev = JSON.parse(data);
-        if (ev.id && !respId)                      respId = ev.id;
-        if (ev.type === 'response.output_text.delta') {
-          fullText += ev.delta || '';
-          bubble.innerHTML = esc(fullText) + '<span class="cursor"></span>';
-          scrollChat();
-        }
-        if (ev.type === 'response.completed' && ev.response?.id) respId = ev.response.id;
-      } catch { /* skip bad SSE lines */ }
-    }
+  // Parse JSON to get message text only for display
+  try {
+    const clean  = fullText.replace(/```json|```/g, '').trim();
+    const parsed = JSON.parse(clean);
+    addBotBubble(parsed.message || fullText);
+  } catch {
+    addBotBubble(fullText);
   }
 
-  // Final render — remove streaming cursor
-  bubble.textContent = fullText;
-
-  // ── Persist response ID for session chaining ──
-  if (respId) {
-    prevRespId = respId;
-    sessionStorage.setItem('homein_resp_id', respId);  // persists across page state
-  }
+  // Store assistant reply for next turn
+  messages.push({ role: 'assistant', content: fullText });
 
   return fullText;
 }
@@ -614,27 +590,41 @@ async function callAPI(userText) {
 async function handleAITurn(userText) {
   setSend(false); isStreaming = true;
   try {
-    const reply = await callAPI(userText);
+    const raw = await callAPI(userText);
 
-    // Check for completion trigger
-    if (reply.includes('[READY_TO_SHOW_RESULTS]')) {
-      setTimeout(showResults, 1400);
-      return;
+    // Parse structured JSON from AI
+    let parsed;
+    try {
+      const clean = raw.replace(/```json|```/g, '').trim();
+      parsed = JSON.parse(clean);
+    } catch(e) {
+      // Fallback — show raw text as message without crashing
+      console.warn('JSON parse failed:', raw);
+      parsed = { message: raw, chips: [], collected: {}, ready: false };
     }
 
-    // Add smart quick replies based on what question was asked
-    const r = reply.toLowerCase();
-    if (r.includes('budget') || r.includes('rent'))                addQRs(['Under $350/wk','$350–$450/wk','$450–$550/wk','$550+/wk']);
-    else if (r.includes('bedroom'))                                 addQRs(['Studio / 1BR','2 Bedrooms','3 Bedrooms','Flexible']);
-    else if (r.includes('commute') || r.includes('work'))          addQRs(['Near train to CBD','Near hospital / Westmead','Work from home','Flexible']);
-    else if (r.includes('cultural') || r.includes('community') || r.includes('preference')) addQRs(['South Asian / Indian','Multicultural suburb','Places of worship nearby','No preference']);
-    else if (r.includes('matter') || r.includes('priority') || r.includes('important'))    addQRs(['Good schools','Safety first','Parks & green space','Fast transport']);
+    // Update collected context from AI
+    if (parsed.collected) {
+      Object.keys(parsed.collected).forEach(k => {
+        if (parsed.collected[k] !== null) ctx[k] = parsed.collected[k];
+      });
+    }
+
+    // Show dynamic chips from AI response
+    if (parsed.chips && parsed.chips.length > 0) {
+      addQRs(parsed.chips);
+    }
+
+    // Ready to show results?
+    if (parsed.ready === true) {
+      setTimeout(showResults, 1600);
+      return;
+    }
 
     setSend(true);
   } catch(err) {
     if (err.name !== 'AbortError') {
       removeTyping();
-      // Detect session/context limit errors and show dialog
       const msg = err.message || '';
       const isSessionLimit = msg.toLowerCase().includes('context') ||
                              msg.toLowerCase().includes('token') ||
@@ -810,9 +800,12 @@ function newChat() {
   Object.keys(ctx).forEach(k => ctx[k] = null);
   demoStep = 0;
   setSend(true);
-  // Greet fresh
+  messages = []; // clear conversation history
+  // Greet fresh with quick reply chips
   setTimeout(() => {
     addBotBubble("Fresh start! Tell me what you're looking for — budget, location, community, anything. I'll pick up from there.");
+    addQRs(['2BR near train, $450/wk', 'South Asian community, Western Sydney', 'Family friendly, 3BR, parks nearby', '1BR near hospital, under $400/wk']);
+    setSend(true);
   }, 200);
 }
 
@@ -830,7 +823,7 @@ function closeDialog() {
 //  RESET
 // ══════════════════════════════════════════════════
 function resetAll() {
-  prevRespId = null; sessionStorage.removeItem('homein_resp_id');
+  prevRespId = null; messages = [];
   isStreaming = false; demoStep = 0;
   Object.keys(ctx).forEach(k => ctx[k] = null);
   ['search-bar','chips','trust-bar'].forEach(id => document.getElementById(id).style.display = id === 'chips' ? 'flex' : id === 'trust-bar' ? 'flex' : 'flex');
@@ -852,7 +845,7 @@ function focusSearch() { document.getElementById('main-input').focus(); window.s
 //  INIT
 // ══════════════════════════════════════════════════
 document.addEventListener('DOMContentLoaded', () => {
-  if (!apiKey) document.getElementById('api-banner').style.display = 'flex';
+  // key is encoded inline — banner not needed
 
   document.getElementById('api-key-save').addEventListener('click', saveApiKey);
   document.getElementById('session-dialog').addEventListener('click', function(e) {
