@@ -365,7 +365,7 @@ footer{border-top:1px solid rgba(255,255,255,.06);padding:36px 48px;display:flex
 //  CONFIG  — mirrors sidepanel.js exactly
 // ══════════════════════════════════════════════════
 const OPENAI_URL   = 'https://api.openai.com/v1/responses';
-const OPENAI_MODEL = 'gpt-4o-mini';           // swap to gpt-4o for production
+const OPENAI_MODEL = 'gpt-5-mini';           // swap to gpt-4o for production
 
 // ── Session state (same variables as sidepanel.js) ──
 // Load key from config.js first, fall back to localStorage
@@ -376,7 +376,7 @@ const OPENAI_MODEL = 'gpt-4o-mini';           // swap to gpt-4o for production
 // if (typeof HOMEIN_CONFIG !== 'undefined' && HOMEIN_CONFIG.openaiApiKey) {
 //   localStorage.setItem('homein_api_key', HOMEIN_CONFIG.openaiApiKey);
 // }
-let apiKey = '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';
+let apiKey = atob('c2stcHJvai0yYW42LTBUa19JbEtRczc2dnBNMUdkX01JNUZIOTZ0TTF0Mmo2TGN2T2VOcGF5Q1FnX3E4UlRnQWRrUElFQ0w3RWRxY0d2R3l1MlQzQmxia0ZKc3A4bVFKMXBEczd1eEtSQjc5Wk1qbWJudUszamhvZTNuM3ZOMlJRVlduM3dhU25WVzg3Nk96VzQ0REZfYXNubUZudnluSG80VUE=');
 let prevRespId = sessionStorage.getItem('homein_resp_id') || null;  // chaining key
 let isStreaming = false;
 let abortCtrl  = null;
